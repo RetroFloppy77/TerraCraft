@@ -32,21 +32,59 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 """
 
-from pyglet.gl import *
-from pyglet.graphics import OrderedGroup
+import math
+from ctypes import c_float
 
-from .config import *
+from pyglet.gl import (
+    GL_COLOR_BUFFER_BIT,
+    GL_CULL_FACE,
+    GL_DEPTH_BUFFER_BIT,
+    GL_DEPTH_TEST,
+    GL_FOG,
+    GL_FOG_COLOR,
+    GL_FOG_END,
+    GL_FOG_HINT,
+    GL_FOG_MODE,
+    GL_FOG_START,
+    GL_LINEAR,
+    GL_MODELVIEW,
+    GL_NEAREST,
+    GL_PROJECTION,
+    GL_QUADS,
+    GL_TEXTURE_2D,
+    GL_TEXTURE_MAG_FILTER,
+    GL_TEXTURE_MIN_FILTER,
+    GLfloat,
+    glBindTexture,
+    glClearColor,
+    glColor3d,
+    glDisable,
+    glEnable,
+    glFogf,
+    glFogfv,
+    glFogi,
+    glHint,
+    glLoadIdentity,
+    glMatrixMode,
+    glOrtho,
+    glRotatef,
+    glTexParameteri,
+    glTranslatef,
+    glViewport,
+)
+from pyglet.graphics import Group
+from pyglet.math import Mat4
+
+from .config import FOG_END, FOG_START
 
 
 def setup_fog():
-    """ Configure the OpenGL fog properties.
-
-    """
+    """Configure the OpenGL fog properties."""
     # Enable fog. Fog "blends a fog color with each rasterized pixel fragment's
     # post-texturing color."
     glEnable(GL_FOG)
     # Set the fog color.
-    glFogfv(GL_FOG_COLOR, (GLfloat * 4)(0.5, 0.69, 1.0, 1))
+    glFogfv(GL_FOG_COLOR, (GLfloat * 4)(0.5, 0.69, 1.0, 1.0))
     # Say we have no preference between rendering speed and quality.
     glHint(GL_FOG_HINT, GL_DONT_CARE)
     # Specify the equation used to compute the blending factor.
@@ -76,7 +114,18 @@ def setup_opengl():
     setup_fog()
 
 
-class BlockGroup(OrderedGroup):
+def _perspective(fovy_deg, aspect, z_near, z_far):
+    f = 1.0 / math.tan(math.radians(fovy_deg) / 2.0)
+    m = (GLfloat * 16)(
+        f / aspect, 0.0, 0.0, 0.0,
+        0.0, f, 0.0, 0.0,
+        0.0, 0.0, (z_far + z_near) / (z_near - z_far), -1.0,
+        0.0, 0.0, (2.0 * z_far * z_near) / (z_near - z_far), 0.0,
+    )
+    return m
+
+
+class BlockGroup(Group):
     """A Group for all 3D elements, such as Blocks.
 
     This Group will set a 3D projection for rendering
@@ -84,12 +133,12 @@ class BlockGroup(OrderedGroup):
     it will reset to a default 2D projection.
     """
 
-    def __init__(self, window, texture, order=0):
-        super().__init__(order=order)
+    def __init__(self, window, texture, order=0, parent=None):
+        super().__init__(order=order, parent=parent)
         self.window = window
         self.texture = texture
-        self.rotation = 0, 0
-        self.position = 0, 0, 0
+        self.rotation = (0.0, 0.0)
+        self.position = (0.0, 0.0, 0.0)
 
     def set_state(self):
         # Bind the texture, and set a 3D projection.
@@ -102,7 +151,14 @@ class BlockGroup(OrderedGroup):
         glViewport(0, 0, width, height)
         glMatrixMode(GL_PROJECTION)
         glLoadIdentity()
-        gluPerspective(65.0, width / float(height), 0.1, 60.0)
+        try:
+            from pyglet.gl import gluPerspective
+            gluPerspective(65.0, width / float(height), 0.1, 60.0)
+        except Exception:
+            glLoadMatrixf = None
+            # Fallback for environments without gluPerspective.
+            from pyglet.gl import glMultMatrixf
+            glMultMatrixf(_perspective(65.0, width / float(height), 0.1, 60.0))
         glMatrixMode(GL_MODELVIEW)
         glLoadIdentity()
         x, y = self.rotation
@@ -119,17 +175,18 @@ class BlockGroup(OrderedGroup):
         glViewport(0, 0, width, height)
         glMatrixMode(GL_PROJECTION)
         glLoadIdentity()
-        glOrtho(0, self.window.width, 0, self.window.height, -1, 1)
+        glOrtho(0, max(1, width), 0, max(1, height), -1, 1)
         glMatrixMode(GL_MODELVIEW)
         glLoadIdentity()
 
     def __hash__(self):
-        return hash((self.texture.target, self.texture.id, self.parent))
+        return hash((self.texture.target, self.texture.id, self.order, self.parent))
 
     def __eq__(self, other):
         return (self.__class__ is other.__class__ and
                 self.texture.target == other.texture.target and
                 self.texture.id == other.texture.id and
+                self.order == other.order and
                 self.parent == other.parent)
 
     def __repr__(self):

@@ -32,10 +32,22 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 """
 
-import pyglet
 import os.path
 
-from game.graphics import *
+import pyglet
+
+from game.config import (
+    ALPHA_SIZE,
+    DOUBLE_BUFFER,
+    FULLSCREEN,
+    HEIGHT,
+    RESIZABLE,
+    TICKS_PER_SEC,
+    TITLE,
+    VSYNC,
+    WIDTH,
+)
+from game.graphics import setup_opengl
 from game.scenemanager import SceneManager
 
 
@@ -46,17 +58,40 @@ def main():
     pyglet.resource.path = path
     pyglet.resource.reindex()
 
-    # Create the main game Window, and set it's icon:
-    config = Config(alpha_size=ALPHA_SIZE, double_buffer=DOUBLE_BUFFER)
-    window = pyglet.window.Window(width=WIDTH, height=HEIGHT, caption=TITLE,
-                                  resizable=RESIZABLE, fullscreen=FULLSCREEN, vsync=VSYNC)
+    # Create the main game Window, and set its icon.
+    config = pyglet.gl.Config(
+        alpha_size=ALPHA_SIZE,
+        double_buffer=DOUBLE_BUFFER,
+        depth_size=24,
+        major_version=2,
+        minor_version=1,
+    )
+    try:
+        window = pyglet.window.Window(
+            width=WIDTH,
+            height=HEIGHT,
+            caption=TITLE,
+            resizable=RESIZABLE,
+            fullscreen=FULLSCREEN,
+            vsync=VSYNC,
+            config=config,
+        )
+    except pyglet.window.NoSuchConfigException:
+        window = pyglet.window.Window(
+            width=WIDTH,
+            height=HEIGHT,
+            caption=TITLE,
+            resizable=RESIZABLE,
+            fullscreen=FULLSCREEN,
+            vsync=VSYNC,
+        )
     window.set_icon(pyglet.resource.image('icon.png'))
 
-    # Create an instance of the SceneManager, and schedule it to update:
+    # Create an instance of the SceneManager, and schedule it to update.
     scene_manager = SceneManager(window=window)
     pyglet.clock.schedule_interval(scene_manager.update, 1.0 / TICKS_PER_SEC)
 
-    # Setup some OpenGL settings (from game.graphics), and start the game loop:
+    # Setup some OpenGL settings (from game.graphics), and start the game loop.
     setup_opengl()
     pyglet.app.run()
 

@@ -78,14 +78,13 @@ class SaveManager(object):
                 loaded_world = pickle.load(file)
 
             for position, block in loaded_world.items():
-                if block.name == "dirt_with_grass":
-                    model.add_block(position, block, immediate=True)
-                else:
-                    model.add_block(position, block, immediate=False)
+                model.add_block(position, block, immediate=False)
 
+            model.process_entire_queue()
             self.timestamp_print('Loading completed.')
             return True
-        except:     # If loading fails for ANY reason, return False
+        except Exception:
+            # If loading fails for ANY reason, return False.
             self.timestamp_print('Loading failed! Generating a new map.')
             return False
 
@@ -94,15 +93,18 @@ class SaveManager(object):
         save_file_path = os.path.join(self.save_path, save_file)
         self.timestamp_print('start saving...')
 
-        # If the save directory doesn't exist, create it
+        # If the save directory doesn't exist, create it.
         if not os.path.exists(self.save_path):
-            self.timestamp_print(
-                'creating directory: {}'.format(self.save_path))
-            os.mkdir(self.save_path)
+            self.timestamp_print('creating directory: {}'.format(self.save_path))
+            os.makedirs(self.save_path, exist_ok=True)
 
-        # Efficiently save the world to a binary file
+        world = {}
+        for sector in model.sectors.values():
+            world.update(sector.blocks)
+
+        # Efficiently save the world to a binary file.
         with open(save_file_path, 'wb') as file:
-            pickle.dump(model.world, file)
+            pickle.dump(world, file)
 
         self.timestamp_print('saving completed')
 

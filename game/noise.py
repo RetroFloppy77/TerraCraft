@@ -49,7 +49,7 @@ class Noise(perlin.SimplexNoise):
     """
 
     def __init__(self, frequency=1.0, octaves=1, lacunarity=2.0, persistence=0.5):
-        super()
+        super().__init__()
         self.frequency = frequency
         octaves = int(octaves)
         assert octaves >= 1
