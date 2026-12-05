@@ -32,13 +32,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 """
 
 import time
-
 from collections import deque
 
-from pyglet.gl import *
+from pyglet import gl
+from pyglet.graphics import get_default_shader
 
-from .blocks import *
-from .utilities import *
+from .blocks import FACES
+from .config import NODE_SELECTOR, SECTOR_SIZE, TICKS_PER_SEC
+from .utilities import cube_vertices, normalize, sectorize
 
 
 def iter_neighbors(position):
@@ -222,10 +223,7 @@ class Model(object):
         # Procedural generator
         self._generator = None
 
-        # Same mapping as `world` but only contains blocks that are shown.
-        self.shown = {}
-
-        # Mapping from position to a pyglet `VertextList` for all shown sections.
+        # Mapping from sector position to a pyglet vertex list for shown sectors.
         self._shown = {}
 
         # Mapping from sector index a list of positions inside that sector.
@@ -401,23 +399,37 @@ class Model(object):
         if block:
             block.delete()
 
-        if visible:
-            points = len(sector.visible) * 24
+        if visible and sector.visible:
             vertex_data = []
             tex_coords = []
 
             # Merge all the blocks together
             for position in sector.visible:
                 x, y, z = position
-                vertex_data.extend(cube_vertices(x, y, z, 0.5))
-                block = sector.get_block(position)
-                tex_coords.extend(block.tex_coords)
+                # cube_vertices returns 6 faces * 4 vertices (quads).
+                quad_verts = cube_vertices(x, y, z, 0.5)
+                quad_tex = sector.get_block(position).tex_coords
+                # Convert quads to triangles for pyglet 2 / modern GL.
+                for face in range(6):
+                    vbase = face * 12
+                    tbase = face * 8
+                    idx = (0, 1, 2, 0, 2, 3)
+                    for i in idx:
+                        vi = vbase + i * 3
+                        ti = tbase + i * 2
+                        vertex_data.extend(quad_verts[vi:vi + 3])
+                        tex_coords.extend(quad_tex[ti:ti + 2])
 
-            # create vertex list
-            # FIXME Maybe `add_indexed()` should be used instead
-            vertex_list = self.batch.add(points, GL_QUADS, self.group,
-                                         ('v3f/static', vertex_data),
-                                         ('t2f/static', tex_coords))
+            program = get_default_shader()
+            count = len(vertex_data) // 3
+            vertex_list = program.vertex_list(
+                count,
+                gl.GL_TRIANGLES,
+                batch=self.batch,
+                group=self.group,
+                position=('f/static', vertex_data),
+                tex_coords=('f/static', tex_coords),
+            )
             self._shown[sector.position] = vertex_list
 
     def register_sector(self, sector):

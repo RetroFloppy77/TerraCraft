@@ -35,16 +35,44 @@ import time
 
 from collections import deque
 
-from pyglet.gl import *
+import pyglet
+from pyglet import gl
+from pyglet.graphics import Group
+from pyglet.math import Mat4
 from pyglet.media import Player
-from pyglet.window import key, mouse
 from pyglet.sprite import Sprite
-from pyglet.graphics import OrderedGroup
+from pyglet.window import key, mouse
 
-from .blocks import *
-from .utilities import *
+from .blocks import (
+    BEDSTONE,
+    BRICK,
+    BRICK_COBBLESTONE,
+    COBBLESTONE,
+    DIRT,
+    DIRT_WITH_GRASS,
+    LEAVES,
+    SAND,
+    SNOW,
+    TREE,
+    WOODEN_PLANKS,
+)
+from .config import (
+    FLYING,
+    FOG_END,
+    INFO_LABEL_FONTSIZE,
+    JUMP_SPEED,
+    LOOK_SPEED_X,
+    LOOK_SPEED_Y,
+    NODE_SELECTOR,
+    PLAYER_HEIGHT,
+    RUNNING,
+    SECTOR_SIZE,
+    TOGGLE_GUI,
+    TOGGLE_INFO_LABEL,
+)
 from .graphics import BlockGroup
 from .genworld import WorldGenerator
+from .utilities import cube_vertices, sectorize
 from .world import Model
 
 
@@ -66,18 +94,22 @@ class AudioEngine:
         self.music_player.volume = volume
 
     def play(self, source, position=(0, 0, 0)):
-        """Play a sound effect on the next available channel
+        """Play a sound effect on the next available channel.
 
         :param source: A pyglet audio Source
         :param position: Optional spacial position for the sound.
         """
         player = self.sfx_players[0]
-        player.position = position
-        player.queue(source=source)
+        try:
+            player.position = position
+        except Exception:
+            pass
+        player.queue(source)
         if not player.playing:
             player.play()
         else:
             player.next_source()
+            player.play()
         self.sfx_players.rotate()
 
     def play_music(self, source):
@@ -85,11 +117,12 @@ class AudioEngine:
 
         :param source: A pyglet audio Source
         """
-        self.music_player.queue(source=source)
+        self.music_player.queue(source)
         if not self.music_player.playing:
             self.music_player.play()
         else:
             self.music_player.next_source()
+            self.music_player.play()
 
 
 class Scene:
@@ -198,7 +231,8 @@ class GameScene(Scene):
         # pyglet Groups manages setting/unsetting OpenGL state.
         self.block_group = BlockGroup(
             self.window, pyglet.resource.texture('textures.png'), order=0)
-        self.hud_group = OrderedGroup(order=1)
+        self.hud_group = Group(order=1)
+        self.ui_group = Group(order=2)
 
         # Whether or not the window exclusively captures the mouse.
         self.exclusive = False
@@ -259,26 +293,51 @@ class GameScene(Scene):
         self.model = Model(batch=self.batch, group=self.block_group)
 
         # The crosshairs at the center of the screen.
-        self.reticle = self.batch.add(4, GL_LINES, self.hud_group, 'v2i', ('c3B', [0]*12))
+        program = pyglet.graphics.get_default_shader()
+        self.reticle = program.vertex_list(
+            4,
+            gl.GL_LINES,
+            batch=self.batch,
+            group=self.ui_group,
+            position=('i', (0, 0, 0, 0, 0, 0, 0, 0)),
+            colors=('Bn', (0,) * 16),
+        )
 
         # The highlight around focused block.
         indices = [0, 1, 1, 2, 2, 3, 3, 0, 4, 7, 7, 6, 6, 5, 5, 4, 0, 4, 1, 7, 2, 6, 3, 5]
-        self.highlight = self.batch.add_indexed(24, GL_LINES, self.block_group, indices,
-                                                'v3f/dynamic', ('c3B', [0]*72))
+        self.highlight = program.vertex_list_indexed(
+            24,
+            gl.GL_LINES,
+            indices,
+            batch=self.batch,
+            group=self.block_group,
+            position=('f', [0.0] * 72),
+            colors=('Bn', [0] * 96),
+        )
 
         # The label that is displayed in the top left of the canvas.
-        self.info_label = pyglet.text.Label('', font_name='Arial', font_size=INFO_LABEL_FONTSIZE,
-                                            x=10, y=self.window.height - 10, anchor_x='left',
-                                            anchor_y='top', color=(0, 0, 0, 255))
+        self.info_label = pyglet.text.Label(
+            '',
+            font_name='Arial',
+            font_size=INFO_LABEL_FONTSIZE,
+            x=10,
+            y=self.window.height - 10,
+            anchor_x='left',
+            anchor_y='top',
+            color=(0, 0, 0, 255),
+            batch=self.batch,
+            group=self.ui_group,
+        )
 
         # Boolean whether to display loading screen.
         self.initialized = False
+        self._fps = 0.0
 
-        # Some environmental SFX to preload:
+        # Some environmental SFX to preload.
         self.jump_sfx = pyglet.resource.media('jump.wav', streaming=False)
         self.destroy_sfx = pyglet.resource.media('dirt.wav', streaming=False)
 
-        self.on_resize(*self.window.get_size())
+        self.on_resize(self.window.width, self.window.height)
 
     def set_exclusive_mouse(self, exclusive):
         """ If `exclusive` is True, the game will capture the mouse, if False
@@ -349,14 +408,13 @@ class GameScene(Scene):
         return dx, dy, dz
 
     def init_player_on_summit(self):
-        """Make sure the sector containing the actor is loaded and the player is on top of it.
-        """
+        """Make sure the sector containing the actor is loaded and place player on top."""
         generator = self.model.generator
         x, y, z = self.position
         free_height = 0
         limit = 100
         while free_height < PLAYER_HEIGHT and limit:
-            pos = x , y, z
+            pos = (x, y, z)
             sector_position = sectorize(pos)
             if sector_position not in self.model.sectors:
                 sector = generator.generate(sector_position)
@@ -365,24 +423,20 @@ class GameScene(Scene):
                 free_height += 1
             else:
                 free_height = 0
-            y = y + 1
+            y += 1
             limit -= 1
 
-        position = x, y - PLAYER_HEIGHT + 1, z
+        position = (x, y - PLAYER_HEIGHT + 1, z)
         if self.position != position:
             self.position = position
             self.frustum_updated = True
 
     def update(self, dt):
-        """ This method is scheduled to be called repeatedly by the pyglet
-        clock.
+        """This method is scheduled to be called repeatedly by the pyglet clock."""
+        if dt > 0:
+            instant_fps = 1.0 / dt
+            self._fps = (0.9 * self._fps + 0.1 * instant_fps) if self._fps else instant_fps
 
-        Parameters
-        ----------
-        dt : float
-            The change in time since the last call.
-
-        """
         if not self.initialized:
             self.set_exclusive_mouse(True)
 
@@ -544,32 +598,15 @@ class GameScene(Scene):
         self.model.show_only_sectors(sectors_to_show)
 
     def on_mouse_press(self, x, y, button, modifiers):
-        """Event handler for the Window.on_mouse_press event.
-
-        Called when a mouse button is pressed. See pyglet docs for button
-        amd modifier mappings.
-
-        Parameters
-        ----------
-        x, y : int
-            The coordinates of the mouse click. Always center of the screen if
-            the mouse is captured.
-        button : int
-            Number representing mouse button that was clicked. 1 = left button,
-            4 = right button.
-        modifiers : int
-            Number representing any modifying keys that were pressed when the
-            mouse button was clicked.
-
-        """
+        """Handle mouse press for block placement/removal."""
         if self.exclusive:
             vector = self.get_sight_vector()
             block, previous = self.model.hit_test(self.position, vector)
             if button == mouse.RIGHT or (button == mouse.LEFT and modifiers & key.MOD_CTRL):
-                # ON OSX, control + left click = right click.
+                # On OSX, control + left click = right click.
                 if previous:
                     self.model.add_block(previous, self.block)
-            elif button == pyglet.window.mouse.LEFT and block:
+            elif button == mouse.LEFT and block:
                 texture = self.model.get_block(block)
                 if texture != BEDSTONE:
                     self.model.remove_block(block)
@@ -601,19 +638,7 @@ class GameScene(Scene):
                 self.frustum_updated = True
 
     def on_key_press(self, symbol, modifiers):
-        """Event handler for the Window.on_key_press event.
-
-        Called when the player presses a key. See pyglet docs for key
-        mappings.
-
-        Parameters
-        ----------
-        symbol : int
-            Number representing the key that was pressed.
-        modifiers : int
-            Number representing any modifying keys that were pressed.
-
-        """
+        """Handle key presses."""
         if symbol == key.W:
             self.strafe[0] -= 1
         elif symbol == key.S:
@@ -624,8 +649,7 @@ class GameScene(Scene):
             self.strafe[1] += 1
         elif symbol == key.SPACE:
             if self.flying:
-                # Reduces vertical flying speed
-                # 0.1 positive value that allows vertical flight up.
+                # 0.1 positive value allows vertical flight up.
                 self.dy = 0.1 * JUMP_SPEED
             elif self.dy == 0:
                 self.dy = JUMP_SPEED
@@ -634,8 +658,7 @@ class GameScene(Scene):
             self.running = True
         elif symbol == key.LSHIFT:
             if self.flying:
-                # Reduces vertical flying speed
-                # -0.1 negative value that allows vertical flight down.
+                # -0.1 negative value allows vertical flight down.
                 self.dy = -0.1 * JUMP_SPEED
             elif self.dy == 0:
                 self.dy = JUMP_SPEED
@@ -692,33 +715,42 @@ class GameScene(Scene):
             breakpoint()
 
     def on_resize(self, width, height):
-        """Event handler for the Window.on_resize event.
-
-         Called when the window is resized to a new `width` and `height`.
-        """
+        """Called when the window is resized to a new `width` and `height`."""
         # Reset the info label and reticle positions.
         self.info_label.y = height - 10
         x, y = width // 2, height // 2
         n = 10
-        self.reticle.vertices[:] = (x - n, y, x + n, y, x, y - n, x, y + n)
+        # 2D UI vertices in screen space, z=0.
+        self.reticle.position[:] = (
+            x - n, y, 0,
+            x + n, y, 0,
+            x, y - n, 0,
+            x, y + n, 0,
+        )
+        self.reticle.colors[:] = (255, 255, 255, 255) * 4
 
     def on_draw(self):
-        """Event handler for the Window.on_draw event.
-
-        Called by pyglet to draw the canvas.
-        """
+        """Draw the scene."""
         self.window.clear()
-        # Set the current position/rotation before drawing
+        gl.glClear(gl.GL_COLOR_BUFFER_BIT | gl.GL_DEPTH_BUFFER_BIT)
+        # Set the current position/rotation before drawing.
         self.block_group.position = self.position
         self.block_group.rotation = self.rotation
-        # Draw everything in the batch
-        self.batch.draw()
 
-        # Optionally draw some things
+        # Update HUD state before drawing.
         if self.toggleGui:
             self.draw_focused_block()
             if self.toggleLabel:
                 self.draw_label()
+            else:
+                self.info_label.text = ""
+        else:
+            self.highlight.position[:] = [0.0] * 72
+            self.highlight.colors[:] = [0] * 96
+            self.info_label.text = ""
+
+        # Draw world and UI.
+        self.batch.draw()
 
     def get_focus_block(self):
         vector = self.get_sight_vector()
@@ -726,30 +758,27 @@ class GameScene(Scene):
         return block
 
     def draw_focused_block(self):
-        """ Draw black edges around the block that is currently under the
-        crosshairs.
-
-        """
+        """Draw black edges around the block that is currently under the crosshairs."""
         block = self.get_focus_block()
         if block:
             x, y, z = block
-            self.highlight.vertices[:] = cube_vertices(x, y, z, 0.51)
+            self.highlight.position[:] = cube_vertices(x, y, z, 0.51)
+            self.highlight.colors[:] = [0, 0, 0, 255] * 24
         else:
-            # Make invisible by setting all vertices to 0
-            self.highlight.vertices[:] = [0] * 72
+            # Make invisible by setting alpha to 0.
+            self.highlight.position[:] = [0.0] * 72
+            self.highlight.colors[:] = [0] * 96
 
     def draw_label(self):
-        """ Draw the label in the top left of the screen.
-
-        """
+        """Update the label in the top left of the screen."""
         x, y, z = self.position
-        elements = []
-        elements.append("FPS = [%02d]" % pyglet.clock.get_fps())
-        elements.append("COORDS = [%.2f, %.2f, %.2f]" % (x, y, z))
-        elements.append("SECTORS = %d [+%d]" % (len(self.model.sectors), len(self.model.requested)))
-        elements.append("BLOCKS = %d" % self.model.count_blocks())
+        elements = [
+            "FPS = [%02d]" % int(self._fps),
+            "COORDS = [%.2f, %.2f, %.2f]" % (x, y, z),
+            "SECTORS = %d [+%d]" % (len(self.model.sectors), len(self.model.requested)),
+            "BLOCKS = %d" % self.model.count_blocks(),
+        ]
         self.info_label.text = ' : '.join(elements)
-        self.info_label.draw()
 
 
 class HelpScene(Scene):

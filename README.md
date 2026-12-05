@@ -44,13 +44,18 @@ Thank you all.
 - :musical_score: Add sound effects and music that can be adjusted and deactivated in game (and from the options menu).
 <br/>
 
+### Requirements
+
+- Python 3.13+
+- pyglet 2.1.19
+
 ### How to Run
 
 ```shell
-sudo pip3 install pyglet
 git clone https://github.com/RetroFloppy77/TerraCraft.git
 cd TerraCraft
-python3 main.py
+python3.13 -m pip install -r requirements.txt
+python3.13 main.py
 ```
 
 ### Mac
